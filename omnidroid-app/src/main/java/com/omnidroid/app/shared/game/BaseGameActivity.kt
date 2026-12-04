@@ -156,6 +156,8 @@ abstract class BaseGameActivity : ImmersiveActivity() {
 
         game = intent.getSerializableExtra(EXTRA_GAME) as Game
 
+        com.omnidroid.app.widgets.HomeWidgetRefresh.recordLaunch(applicationContext, game.id)
+
         systemCoreConfig = intent.getSerializableExtra(EXTRA_SYSTEM_CORE_CONFIG) as SystemCoreConfig
 
         system = GameSystem.findById(game.systemId)

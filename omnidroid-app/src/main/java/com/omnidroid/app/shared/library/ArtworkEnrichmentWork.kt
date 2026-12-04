@@ -35,11 +35,13 @@ class ArtworkEnrichmentWork
                 val games = database.catalogDao().automaticGames(30, settings.cursor)
                 if (games.isEmpty()) {
                     settings.cursor = 0
+                    com.omnidroid.app.widgets.HomeWidgetRefresh.enqueue(applicationContext)
                     return if (retry) Result.retry() else Result.success()
                 }
                 retry = repository.enrich(games) || retry
                 settings.cursor = games.last().id
             }
+            com.omnidroid.app.widgets.HomeWidgetRefresh.enqueue(applicationContext)
             return Result.retry()
         }
 

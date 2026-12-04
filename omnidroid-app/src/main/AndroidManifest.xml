@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    android:installLocation="auto"
+    android:installLocation="internalOnly"
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-feature
@@ -330,6 +330,18 @@
             android:name="androidx.startup.InitializationProvider"
             android:authorities="${applicationId}.androidx-startup"
             tools:node="remove" />
+
+        <activity android:name=".app.widgets.WidgetGameActivity" android:exported="false" android:theme="@style/OmnidroidMaterialTheme.Invisible" />
+        <service android:name=".app.widgets.GameGridService" android:permission="android.permission.BIND_REMOTEVIEWS" android:exported="false" />
+        <receiver android:name=".app.widgets.WidgetRefreshReceiver" android:exported="false" />
+        <receiver android:name=".app.widgets.ContinueWidget" android:exported="false" android:label="@string/widget_continue">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_continue_info" />
+        </receiver>
+        <receiver android:name=".app.widgets.LibraryWidget" android:exported="false" android:label="@string/widget_library">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_library_info" />
+        </receiver>
 
     </application>
 

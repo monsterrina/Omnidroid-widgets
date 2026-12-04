@@ -105,7 +105,8 @@ class GameSessionCoordinator(
             val duration = System.currentTimeMillis() - startGameTime
             val game = gameProvider()
             if (game != null && game.id != 0) {
-                retrogradeDatabase.gameDao().update(game.copy(lastPlayedAt = System.currentTimeMillis()))
+                retrogradeDatabase.gameDao().markPlayed(game.id, System.currentTimeMillis())
+                com.omnidroid.app.widgets.HomeWidgetRefresh.notifyMain(activity.applicationContext)
                 val profileStore = UserProfileStore(activity)
                 profileStore.recordSessionStreak()
                 val streak = profileStore.getCurrentStreak()

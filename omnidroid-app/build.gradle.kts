@@ -24,7 +24,13 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Local widgets: keep these sources separate from upstream Omnidroid.
+kotlin {
+    sourceSets.getByName("main").kotlin.srcDir("src/widgets/kotlin")
+}
+
 android {
+    sourceSets.getByName("main").res.srcDir("src/widgets/res")
     sourceSets.getByName("main").java.srcDir(
         rootProject.file("omnidroid-cores/omnidroid_core_switch/src/main/sdl/java"),
     )
@@ -335,11 +341,11 @@ android {
 
         getByName("debug") {
 
-            applicationIdSuffix = ".debug"
+            applicationIdSuffix = ".widgets"
 
             versionNameSuffix = "-DEBUG"
 
-            resValue("string", "omnidroid_name", "OmnidroidDebug")
+            resValue("string", "omnidroid_name", "Omnidroid Widgets")
         }
     }
 

@@ -1,0 +1,3 @@
+<resources>
+<string name="widget_continue">Continue Playing</string><string name="widget_continue_upper">CONTINUE PLAYING</string><string name="widget_library">Game Library</string><string name="widget_library_arrow">Game Library ↗</string><string name="widget_no_recent">No game played yet</string><string name="widget_open_library">Open your library</string><string name="widget_resume">▶  Resume game</string><string name="widget_empty">Open Omnidroid to add games</string><string name="widget_cover_desc">Game cover</string>
+</resources>

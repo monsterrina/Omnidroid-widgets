@@ -69,6 +69,7 @@ class LibraryIndexWork
             // Independent connected work: provider availability never delays local scanning.
             ArtworkEnrichmentWork.schedule(applicationContext, reset = true)
 
+            com.omnidroid.app.widgets.HomeWidgetRefresh.enqueue(applicationContext)
             return Result.success()
         }
 

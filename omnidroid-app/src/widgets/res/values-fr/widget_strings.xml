@@ -1,0 +1,3 @@
+<resources>
+<string name="widget_continue">Reprendre la partie</string><string name="widget_continue_upper">REPRENDRE LA PARTIE</string><string name="widget_library">Mes jeux</string><string name="widget_library_arrow">Mes jeux ↗</string><string name="widget_no_recent">Aucun jeu récent</string><string name="widget_open_library">Ouvrir le catalogue</string><string name="widget_resume">▶  Reprendre</string><string name="widget_empty">Ouvre Omnidroid pour ajouter des jeux</string><string name="widget_cover_desc">Jaquette du jeu</string>
+</resources>

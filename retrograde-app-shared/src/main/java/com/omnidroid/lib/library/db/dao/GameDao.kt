@@ -146,6 +146,9 @@ interface GameDao {
     @Query("DELETE FROM games WHERE id = :id AND isManualMatch = 0")
     fun deleteAutomaticMatch(id: Int): Int
 
+    @Query("UPDATE games SET lastPlayedAt = :timestamp WHERE id = :id AND (lastPlayedAt IS NULL OR lastPlayedAt < :timestamp)")
+    suspend fun markPlayed(id: Int, timestamp: Long)
+
     @Update
     suspend fun update(game: Game)
 

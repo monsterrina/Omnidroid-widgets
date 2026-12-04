@@ -92,6 +92,7 @@ class GameLaunchTaskHandler(
 
         if (game.id != 0) {
             updateGamePlayedTimestamp(game)
+            com.omnidroid.app.widgets.HomeWidgetRefresh.enqueue(activity.applicationContext)
             // Keep per-game playtime in SharedPreferences for quick reads on game detail screens
             PlayTimeStore(activity).add(game.id, duration)
 
@@ -124,6 +125,6 @@ class GameLaunchTaskHandler(
     }
 
     private suspend fun updateGamePlayedTimestamp(game: Game) {
-        retrogradeDb.gameDao().update(game.copy(lastPlayedAt = System.currentTimeMillis()))
+        retrogradeDb.gameDao().markPlayed(game.id, System.currentTimeMillis())
     }
 }
