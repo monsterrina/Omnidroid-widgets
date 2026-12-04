@@ -12,7 +12,7 @@ jobs:
         with:
           submodules: false
       - name: Apply widget changes
-        run: git apply --check omnidroid-widgets-v1.2.1.patch && git apply omnidroid-widgets-v1.2.1.patch
+        run: git apply --check omnidroid-widgets-v1.3.patch && git apply omnidroid-widgets-v1.3.patch
       - name: Initialize build dependencies
         run: |
           git submodule update --init --recursive -- omnidroid-cores omni-libretrodroid omnidroid-chd/src/main/cpp/libchdr modules/padkit/upstream/omnidroid-padkit
@@ -33,6 +33,6 @@ jobs:
       - name: Upload APKs
         uses: actions/upload-artifact@v4
         with:
-          name: Omnidroid-Widgets-V1.2.1
+          name: Omnidroid-Widgets-V1.3
           path: omnidroid-app/build/outputs/apk/freeDynamic/debug/*.apk
           if-no-files-found: error
