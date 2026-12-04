@@ -11,28 +11,85 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: false
-      - name: Apply widget changes
-        run: git apply --check omnidroid-widgets-v1.3.patch && git apply omnidroid-widgets-v1.3.patch
-      - name: Initialize build dependencies
+          persist-credentials: false
+      - name: Check committed widget sources
+        shell: bash
         run: |
-          git submodule update --init --recursive -- omnidroid-cores omni-libretrodroid omnidroid-chd/src/main/cpp/libchdr modules/padkit/upstream/omnidroid-padkit
+          set -euo pipefail
+          test -f omnidroid-app/src/widgets/kotlin/com/omnidroid/app/widgets/HomeWidgets.kt
+          test -f omnidroid-app/src/widgets/kotlin/com/omnidroid/app/widgets/WidgetGameActivity.kt
+          test -f omnidroid-app/src/widgets/res/xml/widget_continue_info.xml
+          test -f omnidroid-app/src/widgets/res/xml/widget_library_info.xml
+          grep -Fq 'src/widgets/kotlin' omnidroid-app/build.gradle.kts
+          grep -Fq 'src/widgets/res' omnidroid-app/build.gradle.kts
+          grep -Fq 'applicationIdSuffix = ".widgets"' omnidroid-app/build.gradle.kts
       - uses: actions/setup-java@v4
         with:
           java-version: '17'
           distribution: temurin
           cache: gradle
+      - name: Restore permanent signing key
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.OMNIWIDGETS_KEYSTORE_B64 }}
+          OMNIDROID_DEBUG_STORE_PASSWORD: ${{ secrets.OMNIWIDGETS_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$KEYSTORE_B64" || -z "$OMNIDROID_DEBUG_STORE_PASSWORD" ]]; then
+            echo '::error::Configure OMNIWIDGETS_KEYSTORE_B64 and OMNIWIDGETS_KEYSTORE_PASSWORD in repository Actions secrets. No temporary signature will be used.'
+            exit 1
+          fi
+          test ! -e debug.keystore
+          umask 077
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > debug.keystore
+          keytool -list -keystore debug.keystore -alias androiddebugkey -storepass:env OMNIDROID_DEBUG_STORE_PASSWORD >/dev/null
+      - name: Initialize build dependencies
+        run: |
+          git submodule update --init --recursive -- omnidroid-cores omni-libretrodroid omnidroid-chd/src/main/cpp/libchdr modules/padkit/upstream/omnidroid-padkit
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
       - name: Install Android SDK
         run: sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
-      - name: Compile debug APK
+      - name: Compile signed debug APKs
+        env:
+          OMNIDROID_DEBUG_STORE_PASSWORD: ${{ secrets.OMNIWIDGETS_KEYSTORE_PASSWORD }}
+          OMNIDROID_DEBUG_KEY_PASSWORD: ${{ secrets.OMNIWIDGETS_KEYSTORE_PASSWORD }}
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon :omnidroid-app:assembleFreeDynamicDebug
+      - name: Verify application ID and permanent signature
+        shell: bash
+        env:
+          OMNIDROID_DEBUG_STORE_PASSWORD: ${{ secrets.OMNIWIDGETS_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK not found}}"
+          tools="$sdk/build-tools/36.0.0"
+          expected=$(keytool -exportcert -keystore debug.keystore -alias androiddebugkey -storepass:env OMNIDROID_DEBUG_STORE_PASSWORD | sha256sum | cut -d ' ' -f1)
+          shopt -s nullglob
+          apks=(omnidroid-app/build/outputs/apk/freeDynamic/debug/*.apk)
+          if [[ ${#apks[@]} -eq 0 ]]; then echo '::error::No APK produced'; exit 1; fi
+          for apk in "${apks[@]}"; do
+            signature=$("$tools/apksigner" verify --print-certs "$apk")
+            actual=$(printf '%s\n' "$signature" | awk -F': ' '/^Signer #1 certificate SHA-256 digest:/ {print tolower($2)}')
+            if [[ "$actual" != "$expected" ]]; then
+              echo "::error::Unexpected signing certificate: $apk"
+              exit 1
+            fi
+            badging=$("$tools/aapt" dump badging "$apk")
+            if ! grep -Fq "package: name='com.omnidroid.widgets'" <<< "$badging"; then
+              echo "::error::Unexpected Android application ID: $apk"
+              exit 1
+            fi
+            echo "Verified: $(basename "$apk") — com.omnidroid.widgets — SHA-256 $actual"
+          done
       - name: Upload APKs
         uses: actions/upload-artifact@v4
         with:
-          name: Omnidroid-Widgets-V1.3
+          name: Omnidroid-Widgets-Stable-${{ github.run_number }}
           path: omnidroid-app/build/outputs/apk/freeDynamic/debug/*.apk
           if-no-files-found: error
+      - name: Remove temporary copy of signing material
+        if: always()
+        run: rm -f -- debug.keystore
