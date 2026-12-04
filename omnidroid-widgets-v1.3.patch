@@ -1,0 +1,615 @@
+diff --git a/omnidroid-app/build.gradle.kts b/omnidroid-app/build.gradle.kts
+index e5e2418..fda17b5 100644
+--- a/omnidroid-app/build.gradle.kts
++++ b/omnidroid-app/build.gradle.kts
+@@ -335,11 +335,11 @@ android {
+ 
+         getByName("debug") {
+ 
+-            applicationIdSuffix = ".debug"
++            applicationIdSuffix = ".widgets"
+ 
+             versionNameSuffix = "-DEBUG"
+ 
+-            resValue("string", "omnidroid_name", "OmnidroidDebug")
++            resValue("string", "omnidroid_name", "Omnidroid Widgets")
+         }
+     }
+ 
+diff --git a/omnidroid-app/src/main/AndroidManifest.xml b/omnidroid-app/src/main/AndroidManifest.xml
+index f817960..dba29bd 100644
+--- a/omnidroid-app/src/main/AndroidManifest.xml
++++ b/omnidroid-app/src/main/AndroidManifest.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+-    android:installLocation="auto"
++    android:installLocation="internalOnly"
+     xmlns:tools="http://schemas.android.com/tools">
+ 
+     <uses-feature
+@@ -331,6 +331,18 @@
+             android:authorities="${applicationId}.androidx-startup"
+             tools:node="remove" />
+ 
++        <activity android:name=".app.widgets.WidgetGameActivity" android:exported="false" android:theme="@style/OmnidroidMaterialTheme.Invisible" />
++        <service android:name=".app.widgets.GameGridService" android:permission="android.permission.BIND_REMOTEVIEWS" android:exported="false" />
++        <receiver android:name=".app.widgets.WidgetRefreshReceiver" android:exported="false" />
++        <receiver android:name=".app.widgets.ContinueWidget" android:exported="false" android:label="@string/widget_continue">
++            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
++            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_continue_info" />
++        </receiver>
++        <receiver android:name=".app.widgets.LibraryWidget" android:exported="false" android:label="@string/widget_library">
++            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
++            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_library_info" />
++        </receiver>
++
+     </application>
+ 
+ </manifest>
+diff --git a/omnidroid-app/src/main/java/com/omnidroid/app/mobile/feature/settings/general/LibrarySettingsSection.kt b/omnidroid-app/src/main/java/com/omnidroid/app/mobile/feature/settings/general/LibrarySettingsSection.kt
+index 51bd2aa..ff5af72 100644
+--- a/omnidroid-app/src/main/java/com/omnidroid/app/mobile/feature/settings/general/LibrarySettingsSection.kt
++++ b/omnidroid-app/src/main/java/com/omnidroid/app/mobile/feature/settings/general/LibrarySettingsSection.kt
+@@ -42,6 +42,13 @@ internal fun LibraryArtworkSettings(onNavigateSubscreen: (SettingsSubscreen) ->
+             subtitleRes = R.string.cover_manager_description,
+             onClick = { onNavigateSubscreen(SettingsSubscreen.COVER_MANAGER) },
+         )
++        OmnidroidSettingsMenuLink(
++            title = { Text(stringResource(R.string.widget_find_missing_covers)) },
++            onClick = {
++                com.omnidroid.app.shared.library.ArtworkEnrichmentWork.schedule(context, reset = true)
++                Toast.makeText(context, R.string.widget_cover_search_queued, Toast.LENGTH_SHORT).show()
++            },
++        )
+         OmnidroidSettingsSwitch(
+             state = artworkWifiOnly,
+             titleRes = R.string.settings_title_artwork_wifi_only,
+diff --git a/omnidroid-app/src/main/java/com/omnidroid/app/shared/game/BaseGameActivity.kt b/omnidroid-app/src/main/java/com/omnidroid/app/shared/game/BaseGameActivity.kt
+index 984458e..50c99ad 100644
+--- a/omnidroid-app/src/main/java/com/omnidroid/app/shared/game/BaseGameActivity.kt
++++ b/omnidroid-app/src/main/java/com/omnidroid/app/shared/game/BaseGameActivity.kt
+@@ -156,6 +156,19 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+ 
+         game = intent.getSerializableExtra(EXTRA_GAME) as Game
+ 
++        val playedId = game.id
++        val playedAt = System.currentTimeMillis()
++        if (playedId != 0) {
++            com.omnidroid.app.OmnidroidApplication.scope(applicationContext).launch(kotlinx.coroutines.Dispatchers.IO) {
++                try {
++                    (applicationContext as com.omnidroid.app.OmnidroidApplication).retrogradeDb.gameDao().markPlayed(playedId, playedAt)
++                    com.omnidroid.app.widgets.HomeWidgetRefresh.notifyMain(applicationContext)
++                } catch (e: Exception) {
++                    android.util.Log.w("OmniWidgets", "Unable to record game launch", e)
++                }
++            }
++        }
++
+         systemCoreConfig = intent.getSerializableExtra(EXTRA_SYSTEM_CORE_CONFIG) as SystemCoreConfig
+ 
+         system = GameSystem.findById(game.systemId)
+diff --git a/omnidroid-app/src/main/java/com/omnidroid/app/shared/game/GameSessionCoordinator.kt b/omnidroid-app/src/main/java/com/omnidroid/app/shared/game/GameSessionCoordinator.kt
+index fd72933..fc25860 100644
+--- a/omnidroid-app/src/main/java/com/omnidroid/app/shared/game/GameSessionCoordinator.kt
++++ b/omnidroid-app/src/main/java/com/omnidroid/app/shared/game/GameSessionCoordinator.kt
+@@ -105,7 +105,8 @@ class GameSessionCoordinator(
+             val duration = System.currentTimeMillis() - startGameTime
+             val game = gameProvider()
+             if (game != null && game.id != 0) {
+-                retrogradeDatabase.gameDao().update(game.copy(lastPlayedAt = System.currentTimeMillis()))
++                retrogradeDatabase.gameDao().markPlayed(game.id, System.currentTimeMillis())
++                com.omnidroid.app.widgets.HomeWidgetRefresh.notifyMain(activity.applicationContext)
+                 val profileStore = UserProfileStore(activity)
+                 profileStore.recordSessionStreak()
+                 val streak = profileStore.getCurrentStreak()
+diff --git a/omnidroid-app/src/main/java/com/omnidroid/app/shared/library/ArtworkEnrichmentWork.kt b/omnidroid-app/src/main/java/com/omnidroid/app/shared/library/ArtworkEnrichmentWork.kt
+index 4cb2593..c5fb6dd 100644
+--- a/omnidroid-app/src/main/java/com/omnidroid/app/shared/library/ArtworkEnrichmentWork.kt
++++ b/omnidroid-app/src/main/java/com/omnidroid/app/shared/library/ArtworkEnrichmentWork.kt
+@@ -13,6 +13,9 @@ import androidx.work.WorkerParameters
+ import com.omnidroid.app.shared.metadata.MetadataRepository
+ import com.omnidroid.app.shared.metadata.MetadataSettings
+ import com.omnidroid.lib.library.db.RetrogradeDatabase
++import com.omnidroid.metadata.libretrodb.CoverSearcher
++import kotlinx.coroutines.CancellationException
++import timber.log.Timber
+ import dagger.assisted.Assisted
+ import dagger.assisted.AssistedInject
+ import java.util.concurrent.TimeUnit
+@@ -26,6 +29,7 @@ class ArtworkEnrichmentWork
+         private val database: RetrogradeDatabase,
+         private val repository: MetadataRepository,
+         private val settings: MetadataSettings,
++        private val coverSearcher: CoverSearcher,
+     ) : CoroutineWorker(context, params) {
+         override suspend fun doWork(): Result {
+             repository.syncCorrections()
+@@ -35,11 +39,29 @@ class ArtworkEnrichmentWork
+                 val games = database.catalogDao().automaticGames(30, settings.cursor)
+                 if (games.isEmpty()) {
+                     settings.cursor = 0
++                    com.omnidroid.app.widgets.HomeWidgetRefresh.enqueue(applicationContext)
+                     return if (retry) Result.retry() else Result.success()
+                 }
+-                retry = repository.enrich(games) || retry
++                for (game in games) {
++                    if (isStopped) return Result.retry()
++                    try {
++                        retry = repository.enrichMissingCover(game, coverSearcher) || retry
++                    } catch (cancelled: CancellationException) {
++                        throw cancelled
++                    } catch (error: Exception) {
++                        Timber.w(error, "Automatic cover search failed for game %s", game.id)
++                        retry = true
++                    }
++                    settings.cursor = game.id
++                    if (android.os.SystemClock.elapsedRealtime() - started >= 180_000) {
++                        com.omnidroid.app.widgets.HomeWidgetRefresh.enqueue(applicationContext)
++                        return Result.retry()
++                    }
++                }
++                com.omnidroid.app.widgets.HomeWidgetRefresh.enqueue(applicationContext)
+                 settings.cursor = games.last().id
+             }
++            com.omnidroid.app.widgets.HomeWidgetRefresh.enqueue(applicationContext)
+             return Result.retry()
+         }
+ 
+@@ -62,14 +84,14 @@ class ArtworkEnrichmentWork
+                 prefs.edit().putBoolean("artwork_scheduled_wifi_only", settings.wifiOnly).apply()
+                 manager.enqueueUniqueWork(
+                     NAME,
+-                    if (changedNetwork) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
++                    if (reset || changedNetwork) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
+                     OneTimeWorkRequestBuilder<ArtworkEnrichmentWork>()
+                         .setConstraints(
+                             Constraints
+                                 .Builder()
+                                 .setRequiredNetworkType(
+                                     if (settings.wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED,
+-                                ).setRequiresBatteryNotLow(true)
++                                )
+                                 .build(),
+                         ).setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                         .build(),
+diff --git a/omnidroid-app/src/main/java/com/omnidroid/app/shared/library/LibraryIndexWork.kt b/omnidroid-app/src/main/java/com/omnidroid/app/shared/library/LibraryIndexWork.kt
+index 1510cea..32d467f 100644
+--- a/omnidroid-app/src/main/java/com/omnidroid/app/shared/library/LibraryIndexWork.kt
++++ b/omnidroid-app/src/main/java/com/omnidroid/app/shared/library/LibraryIndexWork.kt
+@@ -69,6 +69,7 @@ class LibraryIndexWork
+             // Independent connected work: provider availability never delays local scanning.
+             ArtworkEnrichmentWork.schedule(applicationContext, reset = true)
+ 
++            com.omnidroid.app.widgets.HomeWidgetRefresh.enqueue(applicationContext)
+             return Result.success()
+         }
+ 
+diff --git a/omnidroid-app/src/main/java/com/omnidroid/app/shared/main/GameLaunchTaskHandler.kt b/omnidroid-app/src/main/java/com/omnidroid/app/shared/main/GameLaunchTaskHandler.kt
+index 274a920..b2177d4 100644
+--- a/omnidroid-app/src/main/java/com/omnidroid/app/shared/main/GameLaunchTaskHandler.kt
++++ b/omnidroid-app/src/main/java/com/omnidroid/app/shared/main/GameLaunchTaskHandler.kt
+@@ -92,6 +92,7 @@ class GameLaunchTaskHandler(
+ 
+         if (game.id != 0) {
+             updateGamePlayedTimestamp(game)
++            com.omnidroid.app.widgets.HomeWidgetRefresh.enqueue(activity.applicationContext)
+             // Keep per-game playtime in SharedPreferences for quick reads on game detail screens
+             PlayTimeStore(activity).add(game.id, duration)
+ 
+@@ -124,6 +125,6 @@ class GameLaunchTaskHandler(
+     }
+ 
+     private suspend fun updateGamePlayedTimestamp(game: Game) {
+-        retrogradeDb.gameDao().update(game.copy(lastPlayedAt = System.currentTimeMillis()))
++        retrogradeDb.gameDao().markPlayed(game.id, System.currentTimeMillis())
+     }
+ }
+diff --git a/omnidroid-app/src/main/java/com/omnidroid/app/shared/metadata/MetadataRepository.kt b/omnidroid-app/src/main/java/com/omnidroid/app/shared/metadata/MetadataRepository.kt
+index 6b28580..6e3cb28 100644
+--- a/omnidroid-app/src/main/java/com/omnidroid/app/shared/metadata/MetadataRepository.kt
++++ b/omnidroid-app/src/main/java/com/omnidroid/app/shared/metadata/MetadataRepository.kt
+@@ -235,6 +235,57 @@ class MetadataRepository
+             return retry
+         }
+ 
++        /** Reuse the manual title search for games whose current cover is not usable. */
++        suspend fun enrichMissingCover(snapshot: Game, coverSearcher: CoverSearcher): Boolean {
++            val game = database.gameDao().selectById(snapshot.id) ?: return false
++            if (!game.isAvailable || game.isManualMatch || game.customCoverPath != null) return false
++            val existing = game.coverFrontUrl
++            if (existing != null && CoverUtils.isAllowedRemoteCoverUrl(existing) &&
++                cache.gridFile(game.id, existing) != null
++            ) return false
++            val id = identity(game)
++            if (existing != null && CoverUtils.isAllowedRemoteCoverUrl(existing)) {
++                val prepared = CoverUtils.ensureWithMirror(cache, game.id, existing, CoverCacheStore.Tier.GRID)
++                if (prepared != null) {
++                    if (prepared.first != existing) {
++                        dao.applyArtwork(GameArtwork(game.id, id.identityKey, "libretro", prepared.first))
++                    }
++                    return false
++                }
++            }
++            val query = CatalogKeys.cleanTitle(game.displayName)
++            val expected = CatalogKeys.normalize(query)
++            if (expected.length < 2) return false
++            val localCandidates = coverSearcher.search(game.systemId, query)
++                .filter { CatalogKeys.normalize(it.title) == expected }
++                .sortedWith(compareByDescending<CoverSearchResult> {
++                    id.region != null && CatalogKeys.region(it.title) == id.region
++                }.thenByDescending { it.score })
++            for (candidate in localCandidates.take(5)) {
++                val prepared = CoverUtils.ensureWithMirror(cache, game.id, candidate.coverUrl, CoverCacheStore.Tier.GRID)
++                    ?: continue
++                if (dao.applyArtwork(GameArtwork(game.id, id.identityKey, "libretro", prepared.first))) return false
++                return false
++            }
++            if (!settings.configured) return false
++            // Explicit search is the same endpoint used by the manual IGDB button. Do not
++            // reuse a cached negative /resolve result as if it were a title search result.
++            val request = id.request().fromDevice(game).copy(
++                key = CatalogKeys.lookup(game.systemId, query), title = query, alternateTitle = null,
++            )
++            val resolution = client.search(request).results.firstOrNull() ?: return false
++            val candidates = (listOfNotNull(resolution.match) + resolution.candidates)
++                .filter { CatalogKeys.normalize(it.title) == expected }
++                .distinctBy { it.provider to it.providerGameId }
++            val selected = resolution.match?.takeIf { CatalogKeys.normalize(it.title) == expected }
++                ?: candidates.singleOrNull() ?: return resolution.state == "retry"
++            val artwork = selected.artwork("cover", id.region) ?: return false
++            if (!CoverUtils.isAllowedRemoteCoverUrl(artwork.url)) return false
++            if (cache.ensureGrid(game.id, artwork.url) == null) return cache.failure(artwork.url)?.state != "missing"
++            dao.applyArtwork(GameArtwork(game.id, id.identityKey, artwork.provider ?: selected.provider, artwork.url))
++            return false
++        }
++
+         private enum class LibretroOutcome { APPLIED, DEFERRED, MISSING }
+ 
+         private suspend fun resolveLibretroArtwork(
+diff --git a/omnidroid-app/src/main/java/com/omnidroid/app/widgets/HomeWidgets.kt b/omnidroid-app/src/main/java/com/omnidroid/app/widgets/HomeWidgets.kt
+new file mode 100644
+index 0000000..e6a6f36
+--- /dev/null
++++ b/omnidroid-app/src/main/java/com/omnidroid/app/widgets/HomeWidgets.kt
+@@ -0,0 +1,174 @@
++package com.omnidroid.app.widgets
++
++import android.app.PendingIntent
++import android.appwidget.AppWidgetManager
++import android.appwidget.AppWidgetProvider
++import android.content.BroadcastReceiver
++import android.content.ComponentName
++import android.content.Context
++import android.content.Intent
++import android.graphics.Bitmap
++import android.graphics.BitmapShader
++import android.graphics.Canvas
++import android.graphics.Paint
++import android.graphics.Shader
++import android.graphics.Matrix
++import android.graphics.RectF
++import android.net.Uri
++import android.os.Build
++import android.widget.RemoteViews
++import android.widget.RemoteViewsService
++import androidx.core.graphics.drawable.toBitmap
++import androidx.work.CoroutineWorker
++import androidx.work.ExistingWorkPolicy
++import androidx.work.OneTimeWorkRequestBuilder
++import androidx.work.WorkManager
++import androidx.work.WorkerParameters
++import coil.imageLoader
++import coil.size.Size
++import coil.request.SuccessResult
++import com.omnidroid.R
++import com.omnidroid.app.OmnidroidApplication
++import com.omnidroid.app.mobile.feature.main.MainActivity
++import com.omnidroid.app.shared.covers.CoverUtils
++import com.omnidroid.lib.library.GameSystem
++import com.omnidroid.lib.library.db.entity.Game
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.runBlocking
++import kotlinx.coroutines.withContext
++import kotlinx.coroutines.withTimeoutOrNull
++
++private fun Context.games() = (applicationContext as OmnidroidApplication).retrogradeDb.gameDao()
++private fun Context.libraryIntent() = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
++private fun Context.libraryClick() = PendingIntent.getActivity(this, 0, libraryIntent(), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
++private fun Context.systemName(game: Game) = runCatching { getString(GameSystem.findById(game.systemId).shortTitleResId) }.getOrDefault(game.systemId.uppercase())
++private fun Context.gameIntent(id: Int) = Intent(this, WidgetGameActivity::class.java).putExtra("game_id", id)
++private suspend fun Context.cover(game: Game): Bitmap? = withTimeoutOrNull(12000) {
++    try {
++        val request = CoverUtils.coverRequest(this@cover, game, size = Size(160, 200)).newBuilder().allowHardware(false).build()
++        val result = imageLoader.execute(request) as? SuccessResult ?: return@withTimeoutOrNull null
++        val drawable = result.drawable
++        val width = drawable.intrinsicWidth.coerceAtLeast(1)
++        val height = drawable.intrinsicHeight.coerceAtLeast(1)
++        val scale = minOf(160f / width, 200f / height, 1f)
++        drawable.toBitmap((width * scale).toInt().coerceAtLeast(1), (height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888).copy(Bitmap.Config.ARGB_8888, false)
++    } catch (e: Exception) {
++        if (e is kotlinx.coroutines.CancellationException) throw e
++        android.util.Log.w("OmniWidgets", "Cover failed for game ${game.id}", e)
++        null
++    }
++}
++
++private fun RemoteViews.bindCover(bitmap: Bitmap?, width: Int, height: Int) {
++    setInt(R.id.widget_cover, "setBackgroundResource", if (bitmap == null) R.drawable.widget_cover_bg else 0)
++    if (bitmap == null) {
++        setImageViewResource(R.id.widget_cover, R.drawable.widget_placeholder)
++        return
++    }
++    val scale = minOf(width.toFloat() / bitmap.width, height.toFloat() / bitmap.height)
++    val w = (bitmap.width * scale).toInt().coerceAtLeast(1)
++    val h = (bitmap.height * scale).toInt().coerceAtLeast(1)
++    val rounded = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
++    val shader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
++    shader.setLocalMatrix(Matrix().apply { setScale(w.toFloat() / bitmap.width, h.toFloat() / bitmap.height) })
++    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { this.shader = shader }
++    val radius = minOf(w, h) * 0.075f
++    Canvas(rounded).drawRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), radius, radius, paint)
++    setImageViewBitmap(R.id.widget_cover, rounded)
++}
++
++open class HomeWidgetProvider : AppWidgetProvider() {
++    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
++        HomeWidgetRefresh.enqueue(context)
++    }
++    override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: android.os.Bundle) {
++        HomeWidgetRefresh.enqueue(context)
++    }
++}
++class ContinueWidget : HomeWidgetProvider()
++class LibraryWidget : HomeWidgetProvider()
++
++class WidgetRefreshReceiver : BroadcastReceiver() {
++    override fun onReceive(context: Context, intent: Intent) {
++        HomeWidgetRefresh.enqueue(context)
++    }
++}
++
++object HomeWidgetRefresh {
++    fun notifyMain(context: Context) {
++        context.sendBroadcast(Intent(context, WidgetRefreshReceiver::class.java))
++    }
++
++    fun enqueue(context: Context) {
++        val manager = AppWidgetManager.getInstance(context)
++        if (listOf(ContinueWidget::class.java, LibraryWidget::class.java).none {
++                manager.getAppWidgetIds(ComponentName(context, it)).isNotEmpty()
++            }) return
++        WorkManager.getInstance(context).enqueueUniqueWork("home-widgets-refresh", ExistingWorkPolicy.APPEND_OR_REPLACE, OneTimeWorkRequestBuilder<HomeWidgetWorker>().build())
++    }
++}
++
++class HomeWidgetWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
++    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
++        val ctx = applicationContext
++        val manager = AppWidgetManager.getInstance(ctx)
++        val recentIds = manager.getAppWidgetIds(ComponentName(ctx, ContinueWidget::class.java))
++        if (recentIds.isNotEmpty()) {
++            val game = ctx.games().asyncSelectFirstRecents(20).firstOrNull { it.isAvailable }
++            val bitmap = game?.let { ctx.cover(it) }
++            for (id in recentIds) {
++                val view = RemoteViews(ctx.packageName, R.layout.widget_continue)
++                view.setTextViewText(R.id.widget_title, game?.displayName ?: ctx.getString(R.string.widget_no_recent))
++                view.setTextViewText(R.id.widget_subtitle, game?.let { ctx.systemName(it) } ?: ctx.getString(R.string.widget_open_library))
++                view.setTextViewText(R.id.widget_cta, ctx.getString(if (game == null) R.string.widget_open_library else R.string.widget_resume))
++                view.bindCover(bitmap, 152, 188)
++                val click = if (game == null) ctx.libraryClick() else PendingIntent.getActivity(ctx, game.id, ctx.gameIntent(game.id), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
++                view.setOnClickPendingIntent(R.id.widget_root, click)
++                manager.updateAppWidget(id, view)
++            }
++        }
++        for (id in manager.getAppWidgetIds(ComponentName(ctx, LibraryWidget::class.java))) {
++            val view = RemoteViews(ctx.packageName, R.layout.widget_library)
++            val service = Intent(ctx, GameGridService::class.java).apply {
++                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
++                data = Uri.parse("omniwidget://grid/$id")
++            }
++            view.setRemoteAdapter(R.id.widget_grid, service)
++            view.setEmptyView(R.id.widget_grid, R.id.widget_empty)
++            view.setOnClickPendingIntent(R.id.widget_header, ctx.libraryClick())
++            view.setOnClickPendingIntent(R.id.widget_empty, ctx.libraryClick())
++            val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
++            val template = PendingIntent.getActivity(ctx, id, Intent(ctx, WidgetGameActivity::class.java).setAction("com.omnidroid.WIDGET_GAME"), flags)
++            view.setPendingIntentTemplate(R.id.widget_grid, template)
++            manager.updateAppWidget(id, view)
++            manager.notifyAppWidgetViewDataChanged(id, R.id.widget_grid)
++        }
++        Result.success()
++    }
++}
++
++class GameGridService : RemoteViewsService() {
++    override fun onGetViewFactory(intent: Intent): RemoteViewsFactory = GameGridFactory(applicationContext)
++}
++private class GameGridFactory(private val ctx: Context) : RemoteViewsService.RemoteViewsFactory {
++    private var games = emptyList<Game>()
++    override fun onCreate() = Unit
++    override fun onDataSetChanged() {
++        games = ctx.games().selectAllBlocking().filter { it.isAvailable }.sortedBy { it.displayName.lowercase() }
++    }
++    override fun onDestroy() { games = emptyList() }
++    override fun getCount() = games.size
++    override fun getViewAt(position: Int): RemoteViews? {
++        val game = games.getOrNull(position) ?: return null
++        return RemoteViews(ctx.packageName, R.layout.widget_game_tile).apply {
++            setTextViewText(R.id.widget_title, game.displayName)
++            val bitmap = runBlocking(Dispatchers.IO) { ctx.cover(game) }
++            bindCover(bitmap, 160, 180)
++            setOnClickFillInIntent(R.id.widget_root, Intent().putExtra("game_id", game.id))
++        }
++    }
++    override fun getLoadingView(): RemoteViews? = null
++    override fun getViewTypeCount() = 1
++    override fun getItemId(position: Int) = games.getOrNull(position)?.id?.toLong() ?: -1L
++    override fun hasStableIds() = true
++}
+diff --git a/omnidroid-app/src/main/java/com/omnidroid/app/widgets/WidgetGameActivity.kt b/omnidroid-app/src/main/java/com/omnidroid/app/widgets/WidgetGameActivity.kt
+new file mode 100644
+index 0000000..a8f450f
+--- /dev/null
++++ b/omnidroid-app/src/main/java/com/omnidroid/app/widgets/WidgetGameActivity.kt
+@@ -0,0 +1,43 @@
++package com.omnidroid.app.widgets
++
++import android.content.Intent
++import android.os.Bundle
++import androidx.appcompat.app.AppCompatActivity
++import androidx.lifecycle.lifecycleScope
++import com.omnidroid.app.OmnidroidApplication
++import com.omnidroid.app.shared.game.GameLauncher
++import com.omnidroid.app.tv.shared.TVHelper
++import dagger.hilt.android.AndroidEntryPoint
++import javax.inject.Inject
++import com.omnidroid.app.mobile.feature.main.MainActivity
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.withContext
++
++@AndroidEntryPoint
++class WidgetGameActivity : AppCompatActivity() {
++    @Inject lateinit var gameLauncher: GameLauncher
++
++    override fun onCreate(savedInstanceState: Bundle?) {
++        super.onCreate(savedInstanceState)
++        lifecycleScope.launch {
++            val game = withContext(Dispatchers.IO) {
++                (applicationContext as OmnidroidApplication).retrogradeDb.gameDao().selectById(intent.getIntExtra("game_id", -1))
++            }
++            if (game == null || !game.isAvailable) {
++                startActivity(Intent(this@WidgetGameActivity, MainActivity::class.java))
++                finish()
++            } else {
++                val launched = gameLauncher.launchGameAsync(
++                    activity = this@WidgetGameActivity,
++                    game = game,
++                    loadSave = true,
++                    leanback = TVHelper.isTV(applicationContext),
++                    isExternalLaunch = true,
++                    onLaunched = { finish() },
++                )
++                if (!launched) finish()
++            }
++        }
++    }
++}
+diff --git a/omnidroid-app/src/main/res/drawable/widget_bg.xml b/omnidroid-app/src/main/res/drawable/widget_bg.xml
+new file mode 100644
+index 0000000..d052849
+--- /dev/null
++++ b/omnidroid-app/src/main/res/drawable/widget_bg.xml
+@@ -0,0 +1 @@
++<shape xmlns:android="http://schemas.android.com/apk/res/android"><solid android:color="#202431"/><corners android:radius="20dp"/></shape>
+diff --git a/omnidroid-app/src/main/res/drawable/widget_cover_bg.xml b/omnidroid-app/src/main/res/drawable/widget_cover_bg.xml
+new file mode 100644
+index 0000000..5ae4323
+--- /dev/null
++++ b/omnidroid-app/src/main/res/drawable/widget_cover_bg.xml
+@@ -0,0 +1 @@
++<shape xmlns:android="http://schemas.android.com/apk/res/android"><solid android:color="#373E4B"/><corners android:radius="20dp"/></shape>
+diff --git a/omnidroid-app/src/main/res/drawable/widget_placeholder.xml b/omnidroid-app/src/main/res/drawable/widget_placeholder.xml
+new file mode 100644
+index 0000000..dfc105c
+--- /dev/null
++++ b/omnidroid-app/src/main/res/drawable/widget_placeholder.xml
+@@ -0,0 +1 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="24" android:viewportHeight="24"><path android:fillColor="#A6AEBE" android:pathData="M6,6h12c2,0 3,2 4,7l1,4c0,2 -2,3 -4,1l-3,-3H8l-3,3c-2,2 -4,1 -4,-1l1,-4c1,-5 2,-7 4,-7M7,8v3H4v2h3v3h2v-3h3v-2H9V8zM17,9a1.5,1.5 0,1 0,0 3a1.5,1.5 0,0 0,0 -3M20,12a1.5,1.5 0,1 0,0 3a1.5,1.5 0,0 0,0 -3"/></vector>
+diff --git a/omnidroid-app/src/main/res/drawable/widget_resume_bg.xml b/omnidroid-app/src/main/res/drawable/widget_resume_bg.xml
+new file mode 100644
+index 0000000..2792be7
+--- /dev/null
++++ b/omnidroid-app/src/main/res/drawable/widget_resume_bg.xml
+@@ -0,0 +1 @@
++<shape xmlns:android="http://schemas.android.com/apk/res/android"><solid android:color="#26382F"/><corners android:radius="20dp"/></shape>
+diff --git a/omnidroid-app/src/main/res/layout/widget_continue.xml b/omnidroid-app/src/main/res/layout/widget_continue.xml
+new file mode 100644
+index 0000000..78582a3
+--- /dev/null
++++ b/omnidroid-app/src/main/res/layout/widget_continue.xml
+@@ -0,0 +1 @@
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/widget_resume_bg" android:padding="12dp"><ImageView android:id="@+id/widget_cover" android:layout_width="76dp" android:layout_height="94dp" android:background="@drawable/widget_cover_bg" android:src="@drawable/widget_placeholder" android:scaleType="fitCenter" android:contentDescription="@string/widget_cover_desc"/><LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:paddingStart="10dp"><TextView android:id="@+id/widget_label" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/widget_continue_upper" android:textSize="10sp" android:textColor="#B4CDB1" /><TextView android:id="@+id/widget_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/widget_no_recent" android:textSize="17sp" android:textColor="#FFFFFF" android:maxLines="2" android:ellipsize="end" android:textStyle="bold"/><TextView android:id="@+id/widget_subtitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/widget_open_library" android:textSize="12sp" android:textColor="#D0D9D0" android:maxLines="1" android:ellipsize="end"/><TextView android:id="@+id/widget_cta" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/widget_resume" android:textSize="12sp" android:textColor="#DCEFD2" /></LinearLayout></LinearLayout>
+diff --git a/omnidroid-app/src/main/res/layout/widget_game_tile.xml b/omnidroid-app/src/main/res/layout/widget_game_tile.xml
+new file mode 100644
+index 0000000..ad1933e
+--- /dev/null
++++ b/omnidroid-app/src/main/res/layout/widget_game_tile.xml
+@@ -0,0 +1 @@
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"><ImageView android:id="@+id/widget_cover" android:layout_width="match_parent" android:layout_height="80dp" android:background="@drawable/widget_cover_bg" android:src="@drawable/widget_placeholder" android:scaleType="fitCenter" android:contentDescription="@string/widget_cover_desc"/><TextView android:id="@+id/widget_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="" android:textSize="10sp" android:textColor="#E1E5EF" android:maxLines="2" android:ellipsize="end" android:minLines="2" android:paddingTop="3dp"/></LinearLayout>
+diff --git a/omnidroid-app/src/main/res/layout/widget_library.xml b/omnidroid-app/src/main/res/layout/widget_library.xml
+new file mode 100644
+index 0000000..83a6648
+--- /dev/null
++++ b/omnidroid-app/src/main/res/layout/widget_library.xml
+@@ -0,0 +1 @@
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:gravity="center_vertical" android:background="@drawable/widget_bg" android:padding="10dp"><LinearLayout android:id="@+id/widget_header" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:paddingBottom="8dp"><TextView android:id="@+id/widget_label" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="OMNIDROID" android:textSize="10sp" android:textColor="#B7AEF0" /><TextView android:id="@+id/widget_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/widget_library_arrow" android:textSize="19sp" android:textColor="#FFFFFF" android:textStyle="bold"/></LinearLayout><GridView android:id="@+id/widget_grid" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:numColumns="4" android:horizontalSpacing="5dp" android:verticalSpacing="6dp" android:stretchMode="columnWidth"/><TextView android:id="@+id/widget_empty" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textColor="#C4CAD7" android:text="@string/widget_empty" android:visibility="gone"/></LinearLayout>
+diff --git a/omnidroid-app/src/main/res/values-fr/widget_cover_search.xml b/omnidroid-app/src/main/res/values-fr/widget_cover_search.xml
+new file mode 100644
+index 0000000..266626d
+--- /dev/null
++++ b/omnidroid-app/src/main/res/values-fr/widget_cover_search.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="widget_find_missing_covers">Rechercher les jaquettes manquantes</string>
++    <string name="widget_cover_search_queued">Recherche des jaquettes programmée</string>
++</resources>
+diff --git a/omnidroid-app/src/main/res/values-fr/widget_strings.xml b/omnidroid-app/src/main/res/values-fr/widget_strings.xml
+new file mode 100644
+index 0000000..7bf7be0
+--- /dev/null
++++ b/omnidroid-app/src/main/res/values-fr/widget_strings.xml
+@@ -0,0 +1,3 @@
++<resources>
++<string name="widget_continue">Reprendre la partie</string><string name="widget_continue_upper">REPRENDRE LA PARTIE</string><string name="widget_library">Mes jeux</string><string name="widget_library_arrow">Mes jeux ↗</string><string name="widget_no_recent">Aucun jeu récent</string><string name="widget_open_library">Ouvrir le catalogue</string><string name="widget_resume">▶  Reprendre</string><string name="widget_empty">Ouvre Omnidroid pour ajouter des jeux</string><string name="widget_cover_desc">Jaquette du jeu</string>
++</resources>
+diff --git a/omnidroid-app/src/main/res/values/widget_cover_search.xml b/omnidroid-app/src/main/res/values/widget_cover_search.xml
+new file mode 100644
+index 0000000..9abb99c
+--- /dev/null
++++ b/omnidroid-app/src/main/res/values/widget_cover_search.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="widget_find_missing_covers">Search missing covers</string>
++    <string name="widget_cover_search_queued">Cover search scheduled</string>
++</resources>
+diff --git a/omnidroid-app/src/main/res/values/widget_strings.xml b/omnidroid-app/src/main/res/values/widget_strings.xml
+new file mode 100644
+index 0000000..c54093c
+--- /dev/null
++++ b/omnidroid-app/src/main/res/values/widget_strings.xml
+@@ -0,0 +1,3 @@
++<resources>
++<string name="widget_continue">Continue Playing</string><string name="widget_continue_upper">CONTINUE PLAYING</string><string name="widget_library">Game Library</string><string name="widget_library_arrow">Game Library ↗</string><string name="widget_no_recent">No game played yet</string><string name="widget_open_library">Open your library</string><string name="widget_resume">▶  Resume game</string><string name="widget_empty">Open Omnidroid to add games</string><string name="widget_cover_desc">Game cover</string>
++</resources>
+diff --git a/omnidroid-app/src/main/res/xml/widget_continue_info.xml b/omnidroid-app/src/main/res/xml/widget_continue_info.xml
+new file mode 100644
+index 0000000..c8adee4
+--- /dev/null
++++ b/omnidroid-app/src/main/res/xml/widget_continue_info.xml
+@@ -0,0 +1 @@
++<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android" android:minWidth="280dp" android:minResizeWidth="180dp" android:targetCellWidth="4" android:minHeight="110dp" android:initialLayout="@layout/widget_continue" android:previewImage="@drawable/widget_placeholder" android:updatePeriodMillis="1800000" android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen"/>
+diff --git a/omnidroid-app/src/main/res/xml/widget_library_info.xml b/omnidroid-app/src/main/res/xml/widget_library_info.xml
+new file mode 100644
+index 0000000..339105e
+--- /dev/null
++++ b/omnidroid-app/src/main/res/xml/widget_library_info.xml
+@@ -0,0 +1 @@
++<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android" android:minWidth="280dp" android:minResizeWidth="180dp" android:targetCellWidth="4" android:minHeight="220dp" android:initialLayout="@layout/widget_library" android:previewImage="@drawable/widget_placeholder" android:updatePeriodMillis="1800000" android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen"/>
+diff --git a/retrograde-app-shared/src/main/java/com/omnidroid/lib/library/db/dao/GameDao.kt b/retrograde-app-shared/src/main/java/com/omnidroid/lib/library/db/dao/GameDao.kt
+index bc8f5a0..229dca2 100644
+--- a/retrograde-app-shared/src/main/java/com/omnidroid/lib/library/db/dao/GameDao.kt
++++ b/retrograde-app-shared/src/main/java/com/omnidroid/lib/library/db/dao/GameDao.kt
+@@ -146,6 +146,9 @@ interface GameDao {
+     @Query("DELETE FROM games WHERE id = :id AND isManualMatch = 0")
+     fun deleteAutomaticMatch(id: Int): Int
+ 
++    @Query("UPDATE games SET lastPlayedAt = :timestamp WHERE id = :id AND (lastPlayedAt IS NULL OR lastPlayedAt < :timestamp)")
++    suspend fun markPlayed(id: Int, timestamp: Long)
++
+     @Update
+     suspend fun update(game: Game)
+ 
